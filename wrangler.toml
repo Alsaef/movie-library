@@ -1,0 +1,34 @@
+name = "movie-library"
+main = "src/index.ts"
+compatibility_date = "2025-12-01"
+workers_dev = true
+# Foxza Cloudflare account (user-confirmed) — NEW separate resources only,
+# do not touch foxza-ai worker / foxza-db.
+account_id = "97d694c9924b11efacc52d5974ae7011"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+# Movies are stored here. Create first:
+#   npx wrangler r2 bucket create movie-library-movies
+[[r2_buckets]]
+binding = "MOVIES"
+bucket_name = "movie-library-movies"
+
+# Movie metadata. Create first, then paste the real database_id below:
+#   npx wrangler d1 create movie-library-db
+[[d1_databases]]
+binding = "DB"
+database_name = "movie-library-db"
+database_id = "357c829f-6e10-4f2a-9dbb-3f4daa6940fa"
+migrations_dir = "migrations"
+
+[vars]
+# Public site name shown by the API. Change freely.
+SITE_NAME = "Movie Library"
+
+# Secrets are NOT put here. Set them with:
+#   npx wrangler secret put ADMIN_PASSWORD
+#   npx wrangler secret put SESSION_SECRET
