@@ -89,6 +89,10 @@ npm test
 | `migrations/0001_init.sql` | D1 tables: `movies`, `uploads` |
 | `migrations/0002_drive_source.sql` | `source_type` (`r2`/`drive`) + `drive_file_id` columns |
 | `wrangler.toml` | R2 + D1 bindings (database_id বসানো বাকি) |
+| `scripts/build-bundle.mjs` | Single-file bundle (assets embedded) for API deploys when wrangler is not logged in |
+
+> ⚠️ `public/app.js` বা `public/style.css` বদলালে `public/index.html`-এ ওদের
+> `?v=` number-টা বাড়াইয়া দিও — ওই versioned file browser-এ long-cache হয়।
 
 ## Secrets
 

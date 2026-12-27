@@ -5,15 +5,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Movie Library</title>
 <meta name="description" content="Watch movies online">
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/style.css?v=2">
+<script>
+// Start loading the movie list immediately, in parallel with CSS/JS,
+// so the homepage does not wait for app.js before fetching data.
+if (location.pathname === "/" && (!location.hash || location.hash === "#/")) {
+  window.__moviesFetch = fetch("/api/movies")
+    .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+}
+</script>
 </head>
 <body>
 <header>
   <a class="logo" href="#/">🎬 Movie<span>Library</span></a>
   <input id="search" type="search" placeholder="Search movies..." aria-label="Search movies">
 </header>
-<main id="app"><p class="muted center">Loading...</p></main>
+<main id="app"><p class="muted center" style="padding:60px">Loading movies...</p></main>
 <footer>Movie Library — watch online, no login needed.</footer>
-<script src="/app.js"></script>
+<script src="/app.js?v=2"></script>
 </body>
 </html>

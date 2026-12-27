@@ -181,8 +181,15 @@ async function streamMovie(req: Request, env: Env, id: string) {
   return new Response(obj.body, { status: 206, headers });
 }
 
+// Edge-cache the public movie list briefly so repeat opens are instant.
+// Admin mutations purge it (same colo); ?fresh=1 (admin page) bypasses it.
+const MOVIES_CACHE_KEY = "https://movie-library.internal/api/movies";
+async function purgeMoviesCache() {
+  try { await caches.default.delete(MOVIES_CACHE_KEY); } catch { /* cache unavailable */ }
+}
+
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname;
     try {
@@ -191,12 +198,24 @@ export default {
 
       if (path === "/api/movies" && req.method === "GET") {
         const q = (url.searchParams.get("q") || "").trim();
+        const useCache = !q && !url.searchParams.has("fresh");
+        if (useCache) {
+          try {
+            const hit = await caches.default.match(MOVIES_CACHE_KEY);
+            if (hit) return hit;
+          } catch { /* fall through to DB */ }
+        }
         const rows = q
           ? await env.DB.prepare(
               "SELECT * FROM movies WHERE title LIKE ? OR genre LIKE ? ORDER BY created_at DESC LIMIT 200")
               .bind(`%${q}%`, `%${q}%`).all<MovieRow>()
           : await env.DB.prepare("SELECT * FROM movies ORDER BY created_at DESC LIMIT 200").all<MovieRow>();
-        return json({ movies: rows.results.map(publicMovie) });
+        const res = json({ movies: rows.results.map(publicMovie) }, 200,
+          useCache ? { "cache-control": "public, max-age=10, s-maxage=60, stale-while-revalidate=120" } : {});
+        if (useCache) {
+          try { ctx.waitUntil(caches.default.put(MOVIES_CACHE_KEY, res.clone())); } catch { /* ignore */ }
+        }
+        return res;
       }
 
       const movieMatch = path.match(/^\/api\/movies\/([a-zA-Z0-9-]+)$/);
@@ -309,6 +328,7 @@ export default {
               cleanText(b.genre, 100), cleanText(b.posterKey, 300) || null,
               posterUrl || null, driveFileId).run();
           const movie = await getMovie(env, id);
+          ctx.waitUntil(purgeMoviesCache());
           return json({ ok: true, movie: movie ? publicMovie(movie) : null });
         }
 
@@ -373,6 +393,7 @@ export default {
             env.DB.prepare("DELETE FROM uploads WHERE id = ?").bind(up.id),
           ]);
           const movie = await getMovie(env, up.id);
+          ctx.waitUntil(purgeMoviesCache());
           return json({ ok: true, movie: movie ? publicMovie(movie) : null });
         }
 
@@ -408,6 +429,7 @@ export default {
             .bind(title, cleanText(b.description, 2000), cleanYear(b.year),
               cleanText(b.genre, 100), driveFileId, adminMovieMatch[1]).run();
           const m = await getMovie(env, adminMovieMatch[1]);
+          ctx.waitUntil(purgeMoviesCache());
           return m ? json({ movie: publicMovie(m) }) : err("Movie not found", 404);
         }
         if (adminMovieMatch && req.method === "DELETE") {
@@ -416,6 +438,7 @@ export default {
           if (m.r2_key) await env.MOVIES.delete(m.r2_key); // Drive file itself is untouched
           if (m.poster_key) await env.MOVIES.delete(m.poster_key).catch(() => {});
           await env.DB.prepare("DELETE FROM movies WHERE id = ?").bind(m.id).run();
+          ctx.waitUntil(purgeMoviesCache());
           return json({ ok: true });
         }
 
@@ -427,7 +450,22 @@ export default {
       if (path === "/admin" || path.startsWith("/admin/")) return err("Not found", 404);
 
       // Static frontend (SPA); secret admin entry is /ratul-superior (handled in app.js)
-      return env.ASSETS.fetch(req);
+      const assetRes = await env.ASSETS.fetch(req);
+      const headers = new Headers(assetRes.headers);
+      if (path === "/app.js" || path === "/style.css") {
+        // Versioned URLs (?v=) can be cached forever; index.html bumps the
+        // version whenever these files change.
+        headers.set("cache-control", url.searchParams.has("v")
+          ? "public, max-age=31536000, immutable"
+          : "public, max-age=86400, stale-while-revalidate=604800");
+      } else {
+        // HTML shell: short cache + stale-while-revalidate so repeat opens
+        // are instant; a new deploy shows up within about a minute.
+        // (Cloudflare strips the HTML ETag, so 304 revalidation alone
+        // would still cost a round trip on every open.)
+        headers.set("cache-control", "public, max-age=60, stale-while-revalidate=86400");
+      }
+      return new Response(assetRes.body, { status: assetRes.status, headers });
     } catch (e) {
       console.error(e);
       return err(e instanceof Error ? e.message : "Server error", 500);

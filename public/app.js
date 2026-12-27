@@ -18,11 +18,27 @@ async function api(path, options = {}) {
 
 // ---------- public pages ----------
 async function homePage() {
-  app.innerHTML = `<p class="muted center" style="padding:60px">Loading movies...</p>`;
+  // Keep whatever is already on screen while refreshing (no loading flash).
+  if (!moviesCache.length) {
+    app.innerHTML = `<p class="muted center" style="padding:60px">Loading movies...</p>`;
+  }
   try {
     const q = searchInput.value.trim();
-    const { movies } = await api("/api/movies" + (q ? `?q=${encodeURIComponent(q)}` : ""));
+    let movies;
+    if (!q && window.__moviesFetch) {
+      // Fetch started in <head>, in parallel with CSS/JS download.
+      const preloaded = await window.__moviesFetch;
+      window.__moviesFetch = null;
+      movies = preloaded?.movies ?? (await api("/api/movies")).movies;
+    } else {
+      movies = (await api("/api/movies" + (q ? `?q=${encodeURIComponent(q)}` : ""))).movies;
+    }
     moviesCache = movies;
+    renderHome(movies);
+  } catch (e) { app.innerHTML = `<p class="error center">${esc(e.message)}</p>`; }
+}
+
+function renderHome(movies) {
     if (!movies.length) {
       app.innerHTML = `<div class="empty"><div class="big">🎬</div><h1>No movies yet</h1>
         <p>Check back soon.</p></div>`;
@@ -54,9 +70,9 @@ async function homePage() {
           <div class="muted small">${esc(m.year || "")} ${esc(m.genre)} · ${sourceLabel(m)}</div></div>
         </article>`).join("")}</div>`;
     document.querySelectorAll("[data-genre]").forEach((b) => b.onclick = () => {
-      activeGenre = b.dataset.genre; homePage();
+      // Filter from memory — no extra network request.
+      activeGenre = b.dataset.genre; renderHome(moviesCache);
     });
-  } catch (e) { app.innerHTML = `<p class="error center">${esc(e.message)}</p>`; }
 }
 
 async function watchPage(id) {
@@ -90,7 +106,7 @@ async function adminPage() {
   document.title = "Admin — Movie Library";
   try { await api("/api/admin/me"); } catch { return loginPage(); }
   const [{ movies }, { stats, freeBytes }] = await Promise.all([
-    api("/api/movies"), api("/api/admin/stats"),
+    api("/api/movies?fresh=1"), api("/api/admin/stats"),
   ]);
   app.innerHTML = `
   <div class="panel">
